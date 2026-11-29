@@ -87,7 +87,9 @@ def _row(b, desc, ptype, eset, remarks="", red=False, suggested=True):
         cw, cdh = w - (g('rear') + g('front')), dh - (g('tl') + g('br'))
     else:
         cw, cdh = w - (g('tl') + g('br')), dh - (g('rear') + g('front'))
-    return dict(description=desc, part_type=ptype, finish_w=w, finish_dh=dh,
+    dw = (g('rear') + g('front')) if kind == 'v' else (g('tl') + g('br'))
+    dd = (g('tl') + g('br')) if kind == 'v' else (g('rear') + g('front'))
+    return dict(description=desc, part_type=ptype, thin=b['thin'], finish_w=w, finish_dh=dh, dw=dw, dd=dd,
                 cut_w=r1(cw), cut_dh=r1(cdh),
                 edge=dict(rear=fmt(e.get('rear')), top_left=fmt(e.get('tl')),
                           bot_right=fmt(e.get('br')), front=fmt(e.get('front'))),
@@ -101,6 +103,25 @@ def _collapse(rows):
         if key in out: out[key]['qty_per_cabinet'] += 1
         else: out[key] = dict(r, qty_per_cabinet=1)
     return list(out.values())
+
+# ---------------------------------------------------------------- 18.2 / 16.2 board basis
+CARCASS_TYPES = {"Side Panel", "Center Panel", "Top/Bottom Board", "Fixed Shelf", "Backing", "Divider (front-back)"}
+def tnom(t):
+    n = int(round(t)); return n, n + 0.2
+
+def to_calc_thickness(parts, W, D, H, t_model, Tc):
+    """The model is drawn with board thickness t_model (18.0). A size that is 'outer size minus boards' on the
+    part's own axes is recalculated with the calculation thickness Tc (18.2 for 18mm boards, 16.2 for 16mm boards)."""
+    axes = {0: (D, H), 2: (W, D), 1: (W, H)}    # outer size behind the W and D/H columns, by board orientation
+    changed = 0
+    for p in parts:
+        if p['part_type'] not in CARCASS_TYPES: continue
+        for key, outer in zip(('finish_w', 'finish_dh'), axes[p['thin']]):
+            v = p[key]
+            hit = [k for k in (1, 2, 3) if abs(v - (outer - k * t_model)) < 0.6]
+            if hit: p[key] = r1(outer - hit[0] * Tc); changed += 1
+        p['cut_w'] = r1(p['finish_w'] - p['dw']); p['cut_dh'] = r1(p['finish_dh'] - p['dd'])
+    return changed
 
 # ---------------------------------------------------------------- main
 def build(raw: bytes) -> dict:
@@ -339,10 +360,15 @@ def build(raw: bytes) -> dict:
     sec1, sec2 = [], []
     for g in cabs:
         c = g['rep']
-        sec1.append(dict(name=c['name'], elev=g['elev'], qty=len(g['members']), W=c['W'], D=c['D'], H=c['H'],
+        _sides = [b for b in c['boards'] if b['thin'] == 0]
+        _t = min(min(b['dims']) for b in _sides) if _sides else 18.0
+        _n, _Tc = tnom(_t)
+        _parts = _collapse(carcass_rows(c))
+        to_calc_thickness(_parts, c['W'], c['D'], c['H'], _t, _Tc)
+        sec1.append(dict(name=c['name'], elev=g['elev'], qty=len(g['members']), W=c['W'], D=c['D'], H=c['H'], board_thickness=_Tc,
                          cabinet_type=c['type'], pattern=c['pattern'], confidence=c['confidence'], reason=c['why'],
                          positions_mm=[[r1(m['lo'][0]), r1(m['lo'][1]), r1(m['lo'][2])] for m in g['members']],
-                         parts=_collapse(carcass_rows(c))))
+                         parts=_parts))
     ci = len(cabs)
     for k, lst in fgroups.items():
         fr = lst[0]; ci_l = chr(65 + ci); ci += 1
@@ -385,6 +411,7 @@ def build(raw: bytes) -> dict:
     notes = ["Sizes come straight from the SKP geometry (converted to mm); nothing is estimated.",
              "Assumes Z is up, X is the cabinet width, Y is the depth, and the front is the lowest Y.",
              "Cut Size = Finish Size minus the edge banding thickness on that dimension.",
+             "Carcass sizes are calculated on 18.2mm (18mm boards) or 16.2mm (16mm boards); the SKP is drawn with the nominal thickness.",
              "Solid backing only. Backing grooved into the top, bottom and side panels is not supported yet.",
              "Doors vs drawer faces are suggested from width (< 600mm = Door). Check them.",
              "Part names are suggested from position and size (the SKP only names groups 'Group#').",
