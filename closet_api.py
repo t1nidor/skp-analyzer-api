@@ -5,6 +5,7 @@ NOTES = [
  "Doors with pre-milling: cut size = finish - edging + 0.5mm per edge (+1mm per dimension).",
  "Grooves are read from the SKP geometry: a groove with a board seated in it is a BACKING groove (9mm backing = 10mm, 6mm = 7.5mm, 3mm = 5mm wide, always 5mm deep); a groove with no board through it is an LED groove (shown as w/ LED.Groove in red). Backing size = inside size + 2 x 5mm groove depth; base cabinets are grooved on the side panels only.",
  "Brace = the panel at the back of the carcass behind the backing.",
+ "Solid backing (a full 18.2mm / 16.2mm board at the rear): no backing groove on any panel, and the backing is calculated as J - 2T x L - 2T with 0.5mm interior edging. Backing is found by its position at the rear; a front panel is a tall board at the front.",
  "Grain: VG = vertical grain flow, HG = horizontal grain flow (exterior board parts only).",
  "ELEVATION letters are suggested from how the model is laid out. Fascia, baseboards, fillers and cover panels are placed in the nearest elevation by position - please check.",
  "Items marked CHECK or flagged in the API need confirmation (for example the 3 back braces found in the closet carcasses of the SKP).",

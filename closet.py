@@ -112,11 +112,12 @@ def classify_boards(info):
             else: roles['shelf'].append(b)
         else:  # thin along depth
             if (L['v1'] <= 0.5 and L['v0'] < -1) or L['v0'] >= D - 0.5: roles['door' if L['su'] >= 300 else 'filler'].append(b)
-            elif b['d'][1 - 1 + 0] is None: pass
             elif min(b['d']) <= 9.5: roles['backing'].append(b)
             elif L['sz'] <= 100:
                 roles['pelmet' if L['v0'] < D / 3 else 'brace'].append(b)
-            elif L['sz'] >= H - 60 and L['su'] >= 200: roles['frontpanel'].append(b)
+            elif (min(b['d']) >= 15 and L['v0'] > D / 2 - 1 and L['sz'] >= 0.6 * H and L['su'] >= 0.6 * W):
+                roles['backing'].append(b)            # solid backing: a full board at the rear
+            elif L['sz'] >= H - 60 and L['su'] >= 200 and L['v0'] < D / 3: roles['frontpanel'].append(b)
             else: roles['other_v'].append(b)
     return roles
 
@@ -154,6 +155,8 @@ def finalize(rows, J, K, L, Tc=T):
         r['cut_w'] = r1(r['W_val'] - dw + pm); r['cut_dh'] = r1(r['DH_val'] - dd + pm)
     return rows
 
+def boards_all_pre(info): return info['boards']
+
 def build_cabinet_rows(info, roles):
     W, D, H = info['W'], info['D'], info['H']
     rows = []
@@ -167,6 +170,10 @@ def build_cabinet_rows(info, roles):
     INT_BOARD = f"{nb}mm Interior Board"
     tb = 0
     for b in roles['backing']: tb = r1(min(b['d']))
+    solid = tb >= 15                      # backing is a full 18/16mm board: no backing groove
+    if solid:
+        for b in boards_all_pre(info): 
+            if b.get('groove') and b['groove']['kind'] == 'backing': b['groove'] = None
     gw = GROOVE_W.get(int(tb), GROOVE_W[9]) if tb else GROOVE_W[9]
     gnote = f"Backing groove {gw:g}mm wide x {GROOVE_D:g}mm deep"
     corner = bool(roles['post'])
@@ -182,7 +189,7 @@ def build_cabinet_rows(info, roles):
         if g and g['kind'] == 'led':
             return (base_name + " w/ LED.Groove",
                     f"LED groove {g['width']:g}mm wide x {g['depth']:g}mm deep, {g['from_edge']:g}mm from edge, full length", True)
-        if (not geom) and rule: return base_name + " w/ Groove", gnote, False
+        if (not geom) and rule and tb and not solid: return base_name + " w/ Groove", gnote, False
         return base_name, "", False
     sides_n = len(roles['side'])
     d_side, r_side, red_side = gd("Hidden Side Panel", roles['side'][0] if roles['side'] else None, True)
@@ -199,7 +206,10 @@ def build_cabinet_rows(info, roles):
     if nbr:
         rows.append(row('brace', nbr, "Brace", "J-2*T", 82.2, INT_BOARD, [INT, INT, INT, INT], 'v',
                         "" if wall else "3 braces found in the SKP (bottom, middle, top)", flag=not wall))
-    if tb:
+    if tb and solid:
+        rows.append(row('backing', 1, "Backing", "J-2*T", "L-2*T", f"{nb}mm Interior Board", [INT] * 4, 'v',
+                        f"Solid backing ({tb:g}mm board) - no backing groove"))
+    elif tb:
         g2 = 2 * GROOVE_D
         bh = f"L-2*T" if base else f"L-2*T+{g2:g}"
         rows.append(row('backing', 1, "Backing", f"J-2*T+{g2:g}", bh, f"{tb:g}mm Interior Board",
@@ -213,7 +223,9 @@ def build_cabinet_rows(info, roles):
         fgap = 2 if dw0 <= 450 else 0      # follows the template: 1000 corner = J-door-2-T, 1100 corner = J-door-T
         for b in roles['frontpanel']:
             rows.append(row('front', 1, "Front Panel", f"J-[door.W]-T-{fgap}" if doors else r1(b['L']['su']), "L-2*T", INT_BOARD, [NONE] * 4, 'v',
-                            "Follows template: J - Door - T" + (f" - {fgap}" if fgap else "")))
+                            ("Follows template: J - Door - T" + (f" - {fgap}" if fgap else "")) +
+                            (f" | {len(roles['frontpanel'])} front panel boards found - CHECK" if len(roles['frontpanel']) > 1 else ""),
+                            flag=len(roles['frontpanel']) > 1))
         for b in roles['filler']:
             rows.append(row('xfill', 1, "Exposed Filler", r1(b['L']['su']), "L-5", EXT_BOARD, [NONE, EXT, EXT, EXT], 'v', grain="VG"))
     # shelves (closet)
@@ -290,7 +302,13 @@ def build_cabinet_rows(info, roles):
         else:
             wexpr = "J-2" if nd == 1 else "J/2-2"
             rows.append(row('door', nd, "Door", wexpr, "L-5", EXT_BOARD, [EXT] * 4, 'v', grain="VG", premill=True))
-    meta = dict(nd=nd, corner=corner, wall=wall, base=base, drawers=has_dwr, tb=tb, groove_w=gw, T=Tc, board=nb)
+    meta = dict(nd=nd, corner=corner, wall=wall, base=base, drawers=has_dwr, tb=tb, solid=solid, groove_w=gw, T=Tc, board=nb)
+    merged = {}
+    for r_ in rows:
+        k_ = (r_['desc'], str(r_['W']), str(r_['DH']), tuple(r_['edges']), r_['remarks'], r_['kind'], r_['premill'], r_['red'], r_['flag'], r_['mat'])
+        if k_ in merged: merged[k_]['qty'] += r_['qty']
+        else: merged[k_] = r_
+    rows = list(merged.values())
     return finalize(rows, W, D, H, Tc), meta
 
 def cabinet_title(W, D, H, meta):
@@ -341,7 +359,7 @@ def build(raw: bytes) -> dict | None:
         c['info']['floor'] = min(allz)
         c['rows'], c['meta'] = build_cabinet_rows(c['info'], c['roles'])
     # this engine is for cabinets with a thin (3/6/9mm) backing in a groove
-    if not any(c['meta']['tb'] for c in cabs): return None
+    if not any(c['meta']['tb'] and not c['meta']['solid'] for c in cabs): return None
     # ---- elevation clusters (cabinet footprints in plan)
     def fp(c):
         i = c['info']; a, bb = i['frame']['a'], i['frame']['b']
