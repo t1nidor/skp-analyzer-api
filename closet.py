@@ -131,9 +131,18 @@ def _ev(expr, env):
 
 def finalize(rows, J, K, L, Tc=T):
     env = dict(J=J, K=K, L=L, T=Tc, rows={})
+    pending = list(rows)
+    for _ in range(4):
+        left = []
+        for r in pending:
+            try:
+                r['W_val'] = r1(_ev(r['W'], env)); r['DH_val'] = r1(_ev(r['DH'], env))
+            except KeyError:
+                left.append(r); continue
+            env['rows'][r['key']] = dict(W=r['W_val'], DH=r['DH_val'])
+        pending = left
+        if not pending: break
     for r in rows:
-        r['W_val'] = r1(_ev(r['W'], env)); r['DH_val'] = r1(_ev(r['DH'], env))
-        env['rows'][r['key']] = dict(W=r['W_val'], DH=r['DH_val'])
         e = r['edges']; g = lambda x: THK[x]
         R_, TL, BR, F_ = e
         if r['kind'] == 'v': dw, dd = g(R_) + g(F_), g(TL) + g(BR)
@@ -186,8 +195,11 @@ def build_cabinet_rows(info, roles):
     if corner:
         for b in roles['post']:
             rows.append(row('post', 1, "Post", r1(b['L']['sv']), "L-2*T", INT_BOARD, [INT, INT, INT, BUB], 'v'))
+        dw0 = r1(doors[0]['L']['su']) if doors else 0
+        fgap = 2 if dw0 <= 450 else 0      # follows the template: 1000 corner = J-door-2-T, 1100 corner = J-door-T
         for b in roles['frontpanel']:
-            rows.append(row('front', 1, "Front Panel", r1(b['L']['su']), "L-2*T", INT_BOARD, [NONE] * 4, 'v'))
+            rows.append(row('front', 1, "Front Panel", f"J-[door.W]-T-{fgap}" if doors else r1(b['L']['su']), "L-2*T", INT_BOARD, [NONE] * 4, 'v',
+                            "Follows template: J - Door - T" + (f" - {fgap}" if fgap else "")))
         for b in roles['filler']:
             rows.append(row('xfill', 1, "Exposed Filler", r1(b['L']['su']), "L-5", EXT_BOARD, [NONE, EXT, EXT, EXT], 'v', grain="VG"))
     # shelves (closet)
@@ -211,12 +223,13 @@ def build_cabinet_rows(info, roles):
     ap = [p for s in adj for p in pel_for(s)]
     if fp:
         w = r1(fp[0]['L']['su'])
-        rows.append(row('fpel', len(fp), "Fixed Shelf Pelmet", "[fixed.W]" if abs(w - (info['inner_w'])) < 0.6 else w, 60, INT_BOARD, [INT] * 4, 'v'))
+        wexpr = "[fixed.W]" if abs(w - (info['inner_w'])) < 0.6 else ("[door.W]+2-2*T" if (corner and doors) else w)
+        rows.append(row('fpel', len(fp), "Fixed Shelf Pelmet", wexpr, 60, INT_BOARD, [INT] * 4, 'v'))
     if adj:
         rows.append(row('adj', len(adj), "Adjustable Shelf", "J-2*T-1", "K-T-10-T-3", INT_BOARD, [INT, INT, INT, NONE], 'h'))
         if ap: rows.append(row('apel', len(ap), "Adjustable Shelf Pelmet", "[adj.W]", 60, INT_BOARD, [INT] * 4, 'v'))
     if fixed_above:
-        rows.append(row('fabove', len(fixed_above), "Fixed Shelf (Above Dwr)", "J-2*T", r1(fixed_above[0]['L']['sv']), INT_BOARD, [INT] * 4, 'v'))
+        rows.append(row('fabove', len(fixed_above), "Fixed Shelf (Above Dwr)", "[fixed.W]" if fixed_main else "J-2*T", r1(fixed_above[0]['L']['sv']), INT_BOARD, [INT] * 4, 'v'))
     # drawer section (measured)
     if has_dwr:
         d = defaultdict(list)
@@ -233,23 +246,27 @@ def build_cabinet_rows(info, roles):
             c = defaultdict(int)
             for b in lst: c[(r1(key(b)[0]), r1(key(b)[1]))] += 1
             return c
+        wf = 45.0
+        fin = grp(d['dfill_in'], lambda b: (b['L']['su'], b['L']['sz']))
+        if fin: wf = list(fin.keys())[0][0]
         for (w, h), n in sorted(grp(d['dcenter'], lambda b: (b['L']['sv'], b['L']['sz'])).items()):
             rows.append(row('dcenter', n, "Center Panel (Dwr)", w, h, INT_BOARD, [INT] * 4, 'v'))
-        for (w, h), n in grp(d['dfill_in'], lambda b: (b['L']['su'], b['L']['sz'])).items():
+        for (w, h), n in fin.items():
             rows.append(row('dfin', n, "Inner Filler (Dwr)", w, h, INT_BOARD, [NONE, INT, INT, INT], 'v'))
         for (w, h), n in grp(d['dfill_ex'], lambda b: (b['L']['su'], b['L']['sz'])).items():
-            rows.append(row('dfex', n, "Exposed Filler (Dwr)", w, h, INT_BOARD, [NONE, EXT, EXT, EXT], 'v'))
+            rows.append(row('dfex', n, "Exposed Filler (Dwr)", "[dfin.W]-1.5", h, INT_BOARD, [NONE, EXT, EXT, EXT], 'v'))
         for k_, nm in (('dbrace_t', "Top Brace (Dwr)"), ('dbrace_b', "Bottom Brace (Dwr)")):
             for (w, h), n in grp(d[k_], lambda b: (b['L']['su'], b['L']['sv'])).items():
-                rows.append(row(k_, n, nm, w, 82.2, INT_BOARD, [INT] * 4, 'v'))
+                rows.append(row(k_, n, nm, "J-2*T-[dfin.W]-[dfin.W]-2*T", 82.2, INT_BOARD, [INT] * 4, 'v'))
+        side_groups = sorted(grp(d['dside'], lambda b: (b['L']['sv'], b['L']['sz'])).items(), reverse=True)
         for (w, h), n in grp(d['floor'], lambda b: (b['L']['su'], b['L']['sv'])).items():
-            rows.append(row('dfloor', n, "Drawer Floor", w, h, INT_BOARD, [NONE] * 4, 'v'))
-        for (w, h), n in sorted(grp(d['dside'], lambda b: (b['L']['sv'], b['L']['sz'])).items(), reverse=True):
+            rows.append(row('dfloor', n, "Drawer Floor", "[dbrace_t.W]-42-10-4.4", "[dside.W]-2*T", INT_BOARD, [NONE] * 4, 'v'))
+        for (w, h), n in side_groups:
             rows.append(row('dside', n, "Drawer Side", w, h, INT_BOARD, [INT] * 4, 'v'))
         for (w, h), n in sorted(grp(d['dfb'], lambda b: (b['L']['su'], b['L']['sz'])).items()):
-            rows.append(row('dfb', n, "Drawer Front/Back", w, h, INT_BOARD, [INT, NONE, NONE, INT], 'h'))
+            rows.append(row('dfb', n, "Drawer Front/Back", "[dfloor.W]", h, INT_BOARD, [INT, NONE, NONE, INT], 'h'))
         for (w, h), n in sorted(grp(d['dface'], lambda b: (b['L']['su'], b['L']['sz'])).items(), reverse=True):
-            rows.append(row('dface', n, "Drawer Face", w, h, INT_BOARD, [EXT] * 4, 'v'))
+            rows.append(row('dface', n, "Drawer Face", "J-2*T-[dfin.W]-[dfin.W]-3", h, INT_BOARD, [EXT] * 4, 'v'))
     if kalso_shell:
         rows.append(row('kalso', len(kalso_shell), "Drawer Kalso", "J-2*T", 82.2, INT_BOARD, [INT] * 4, 'v'))
     # doors
@@ -429,7 +446,8 @@ def blocks(res):
             exp = [b for b in fl if b not in inner]
             for lst, nm, ed in ((inner, "Inner Filler", [NONE, INT, INT, EXT]), (exp, "Exposed Filler", [NONE, EXT, EXT, EXT])):
                 for (w, h), n in grp(lst, lambda b: (r1(b['d'][1 - b['thin']]), r1(b['d'][2]))).items():
-                    rows.append(row(nm.split()[0].lower(), n, nm, w, h, EXT_BOARD, ed, 'v', grain="VG"))
+                    hexpr = "L" if nm == "Inner Filler" else "L-5"
+                    rows.append(row(nm.split()[0].lower(), n, nm, "J", hexpr, EXT_BOARD, ed, 'v', grain="VG"))
             tot = sum(r['qty'] for r in rows)
             rows = finalize(rows, wid, T, height)
             for r in rows: r['qty_per_cab'] = r['qty']
@@ -438,15 +456,18 @@ def blocks(res):
         fa = P('fascia')
         if fa:
             d = grp(fa, lambda b: (r1(max(b['d'][0], b['d'][1])), r1(b['d'][2])))
-            rows = [row('fascia', n, "Fascia Front", ln, h, EXT_BOARD, [NONE] * 4, 'v', grain="HG") for (ln, h), n in sorted(d.items(), reverse=True)]
             ln0 = max(k[0] for k in d)
-            out.append(dict(name="Fascia", elev=e, qty=1, W=ln0, D=max(k[1] for k in d), H=T, rows=finalize(rows, ln0, 100, T), kind='panel'))
+            rows = [row('fascia', n, "Fascia Front", "J+100" if ln == ln0 else r1(ln + 100), "K", EXT_BOARD, [NONE] * 4, 'v', grain="HG", remarks="Length = run + 100") for (ln, h), n in sorted(d.items(), reverse=True)]
+            out.append(dict(name="Fascia", elev=e, qty=1, W=ln0, D=max(k[1] for k in d), H=T, rows=finalize(rows, ln0, max(k[1] for k in d), T), kind='panel'))
         bb = P('baseboard')
         if bb:
             d = grp(bb, lambda b: (r1(max(b['d'][0], b['d'][1])), r1(b['d'][2])))
             rows = []
+            fronts = [k[0] for k in d if k[0] > 600]
+            ln0 = max(fronts) if fronts else max(k[0] for k in d)
+            depth = max([c['info']['D'] for c in cabs] or [580])
             for (ln, h), n in sorted(d.items(), reverse=True):
-                rows.append(row('base', n, "Baseboard Front" if ln > 600 else "Baseboard Side", ln, h, EXT_BOARD, [NONE, NONE, NONE, INT], 'h', grain="HG"))
-            ln0 = max(k[0] for k in d)
-            out.append(dict(name="Baseboard", elev=e, qty=1, W=ln0, D=max(k[1] for k in d), H=T, rows=finalize(rows, ln0, 100, T), kind='panel'))
+                if ln > 600: rows.append(row('base', n, "Baseboard Front", "J+100" if ln == ln0 else r1(ln + 100), "K", EXT_BOARD, [NONE, NONE, NONE, INT], 'h', grain="HG", remarks="Length = run + 100"))
+                else: rows.append(row('base', n, "Baseboard Side", r1(depth - 50), "K", EXT_BOARD, [NONE, NONE, NONE, INT], 'h', grain="HG", remarks="Cabinet depth - 50"))
+            out.append(dict(name="Baseboard", elev=e, qty=1, W=ln0, D=max(k[1] for k in d), H=T, rows=finalize(rows, ln0, max(k[1] for k in d), T), kind='panel'))
     return out

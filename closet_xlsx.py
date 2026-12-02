@@ -37,6 +37,7 @@ def to_xlsx(blocks, notes, ignored, material_note="") -> bytes:
             x = ws.cell(r, col, lab); x.font = F(size=10, bold=True); x.alignment = ctr
         for col, v in zip((9, 10, 11, 12), (blk['qty'], blk['W'], blk['D'], blk['H'])):
             x = ws.cell(r + 1, col, v); x.font = F(size=10, bold=True); x.alignment = ctr
+            if col > 9: x.number_format = "0.0"
         hdr = r + 1; h1, h2 = r + 2, r + 3
         for rr in (h1, h2):
             for col in range(2, 14):
