@@ -11,6 +11,7 @@ app = FastAPI(title="SKP Analyzer API")
 app.add_middleware(CORSMiddleware, allow_origins=["*"],  # replace * with your app URL
                    allow_methods=["GET", "POST"], allow_headers=["*"], expose_headers=["Content-Disposition"])
 MAX_MB = 100
+API_VERSION = "2026-12-02 closet engine v3 (18.2/16.2 boards, template formulas, decimals)"
 
 async def _read(file: UploadFile) -> bytes:
     if not (file.filename or "").lower().endswith(".skp"):
@@ -31,7 +32,7 @@ def _cutting_list(raw):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "skp-analyzer-api"}
+    return {"status": "ok", "service": "skp-analyzer-api", "version": API_VERSION, "engines": ["closet", "generic"]}
 
 @app.post("/api/analyze")
 async def analyze_skp(file: UploadFile = File(...)):
@@ -44,6 +45,7 @@ async def analyze_skp(file: UploadFile = File(...)):
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Analysis failed: {type(e).__name__}: {e}")
+    result["api_version"] = API_VERSION
     result["processing_seconds"] = round(time.time() - t0, 2)
     return result
 
