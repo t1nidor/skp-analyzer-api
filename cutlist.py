@@ -3,6 +3,7 @@ Assumptions (reported in the notes): Z is up, X is the cabinet width, Y is the d
 import math
 from collections import defaultdict
 import skp_parser as S
+import groove as GR
 
 IN = S.IN
 PVC, INT, BUB = (1.0, "PVC"), (0.5, "Interior"), (0.5, "Bubble")
@@ -258,23 +259,31 @@ def build(raw: bytes) -> dict:
                              ("Outer vertical panel. " if I and outer else "Inner vertical panel. " if I else "") +
                              ("Front 0.5mm Bubble (cabinet has doors/drawer faces) / other edges 0.5mm Interior" if has_front
                               else "Front 1.0mm PVC / other edges 0.5mm Interior")))
+        _others = c['boards'] + [x for dr in c['drawers'] for x in dr['boards']] + c['front']
         for b in [b for b in c['boards'] if b['thin'] == 2]:
-            g = _groove(b)
+            _gi = GR.groove(b, _others)
+            g = None; bg = None
+            if _gi and _gi['kind'] == 'led':
+                g = dict(width=_gi['width'], depth=_gi['depth'], from_edge=_gi['from_edge'],
+                         face="underside" if _gi['face'] == 'lo' else "top face")
+            elif _gi:
+                bg = _gi
             at_bot = b['lo'][2] <= c['lo'][2] + 2; at_top = b['hi'][2] >= c['hi'][2] - 2
             gtxt = (f"LED groove {g['width']:g} wide x {g['depth']:g} deep, {g['from_edge']:g} from front edge, "
                     f"full length, {g['face']}") if g else ""
+            if bg: gtxt = f"Backing groove {bg['width']:g} wide x {bg['depth']:g} deep"
             if at_top or at_bot:
                 if I:
                     nm = "Cover Panel (Top)" if at_top else "Bottom Cover Panel"
                     if g: nm += " w/ LED.Groove"
                     rows.append(_row(b, nm, nm.split(" w/")[0], 'cov',
-                                     ("Full width over the center panels. 1.0mm PVC all 4 sides" + (". " + gtxt if g else "")),
+                                     ("Full width over the center panels. 1.0mm PVC all 4 sides" + (". " + gtxt if gtxt else "")),
                                      red=bool(g)))
                 else:
-                    nm = "Top / Bottom Board" if not g else ("Top Board w/ LED.Groove" if at_top else "Bottom Board w/ LED.Groove")
+                    nm = ("Top Board w/ LED.Groove" if at_top else "Bottom Board w/ LED.Groove") if g else ("Top / Bottom Board w/ Groove" if bg else "Top / Bottom Board")
                     rows.append(_row(b, nm, "Top/Bottom Board", 'carcB' if has_front else 'carc',
                                      ("Front 0.5mm Bubble / other edges 0.5mm Interior" if has_front
-                                      else "Front 1.0mm PVC / other edges 0.5mm Interior") + (". " + gtxt if g else ""), red=bool(g)))
+                                      else "Front 1.0mm PVC / other edges 0.5mm Interior") + (". " + gtxt if gtxt else ""), red=bool(g)))
             else:
                 rows.append(_row(b, "Fixed Shelf", "Fixed Shelf", 'carc', "Front 1.0mm PVC / other edges 0.5mm Interior"))
         for b in [b for b in c['boards'] if b['thin'] == 1]:

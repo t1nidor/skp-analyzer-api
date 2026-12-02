@@ -4,6 +4,7 @@ cover panels, drawer parts, corner posts...) are measured from the model."""
 import itertools, re
 from collections import defaultdict
 import skp_parser as S
+import groove as GR
 
 IN = S.IN
 T = 18.2                       # default board thickness (18mm board)
@@ -90,6 +91,7 @@ def analyze_cabinet(root, shell_node, pair, others):
     inner_w = W - 2 * r1(side_a['d'][a])
     for b in boards:
         L_ = _local(b, fr); b['L'] = L_; b['in_drawer'] = id(b['node']) in inner_shell_ids
+    for b in boards: b['groove'] = GR.groove(b, boards)
     info['boards'] = boards; info['inner_w'] = inner_w
     return info
 
@@ -170,20 +172,32 @@ def build_cabinet_rows(info, roles):
     corner = bool(roles['post'])
     bubble_front = nd > 0 or bool(roles['filler'])
     FRONT = BUB if bubble_front else INT
-    # sides
+    # grooves are read from the geometry: a groove with a board seated in it = backing groove, no board through it = LED groove
+    boards_all = info['boards']
+    geom = any(b.get('groove') for b in boards_all)
+    def gd(base_name, board, rule):
+        g = board.get('groove') if board else None
+        if g and g['kind'] == 'backing':
+            return base_name + " w/ Groove", f"Backing groove {g['width']:g}mm wide x {g['depth']:g}mm deep", False
+        if g and g['kind'] == 'led':
+            return (base_name + " w/ LED.Groove",
+                    f"LED groove {g['width']:g}mm wide x {g['depth']:g}mm deep, {g['from_edge']:g}mm from edge, full length", True)
+        if (not geom) and rule: return base_name + " w/ Groove", gnote, False
+        return base_name, "", False
     sides_n = len(roles['side'])
+    d_side, r_side, red_side = gd("Hidden Side Panel", roles['side'][0] if roles['side'] else None, True)
     if corner and sides_n == 2:
-        rows.append(row('side1', 1, "Hidden Side Panel w/ Groove", "K", "L", INT_BOARD, [INT, INT, INT, INT], 'v', gnote))
-        rows.append(row('side2', 1, "Hidden Side Panel w/ Groove", "K", "L", INT_BOARD, [INT, INT, INT, FRONT], 'v', gnote))
+        rows.append(row('side1', 1, d_side, "K", "L", INT_BOARD, [INT, INT, INT, INT], 'v', r_side, red=red_side))
+        rows.append(row('side2', 1, d_side, "K", "L", INT_BOARD, [INT, INT, INT, FRONT], 'v', r_side, red=red_side))
     else:
-        rows.append(row('side', sides_n or 2, "Hidden Side Panel w/ Groove", "K", "L", INT_BOARD, [INT, INT, INT, FRONT], 'v', gnote))
-    tg = "" if base else gnote
-    sfx = "" if base else " w/ Groove"
-    rows.append(row('top', 1, "Top Board" + sfx, "J-2*T", "K", INT_BOARD, [INT, INT, INT, FRONT], 'v', tg))
-    rows.append(row('bottom', 1, "Bottom Board" + sfx, "J-2*T", "K", INT_BOARD, [INT, INT, INT, FRONT], 'v', tg))
+        rows.append(row('side', sides_n or 2, d_side, "K", "L", INT_BOARD, [INT, INT, INT, FRONT], 'v', r_side, red=red_side))
+    d_top, r_top, red_top = gd("Top Board", roles['top'][0] if roles['top'] else None, not base)
+    d_bot, r_bot, red_bot = gd("Bottom Board", roles['bottom'][0] if roles['bottom'] else None, not base)
+    rows.append(row('top', 1, d_top, "J-2*T", "K", INT_BOARD, [INT, INT, INT, FRONT], 'v', r_top, red=red_top))
+    rows.append(row('bottom', 1, d_bot, "J-2*T", "K", INT_BOARD, [INT, INT, INT, FRONT], 'v', r_bot, red=red_bot))
     nbr = len(roles['brace'])
     if nbr:
-        rows.append(row('brace', nbr, "Back Brace", "J-2*T", 82.2, INT_BOARD, [INT, INT, INT, INT], 'v',
+        rows.append(row('brace', nbr, "Brace", "J-2*T", 82.2, INT_BOARD, [INT, INT, INT, INT], 'v',
                         "" if wall else "3 braces found in the SKP (bottom, middle, top)", flag=not wall))
     if tb:
         g2 = 2 * GROOVE_D
