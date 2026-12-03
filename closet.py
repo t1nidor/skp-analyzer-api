@@ -130,7 +130,7 @@ def _ev(expr, env):
     if isinstance(expr, (int, float)): return float(expr)
     T = env.get('T', 18.2)
     e = re.sub(r'\[(\w+)\.(W|DH)\]', lambda m: repr(env['rows'][m.group(1)][m.group(2)]), expr)
-    return float(eval(e, {}, dict(J=env['J'], K=env['K'], L=env['L'], T=T)))
+    return float(eval(e, {}, dict(J=env['J'], K=env['K'], L=env['L'], T=T, Q=env.get('Q', 1))))
 
 def finalize(rows, J, K, L, Tc=T):
     env = dict(J=J, K=K, L=L, T=Tc, rows={})
@@ -139,6 +139,7 @@ def finalize(rows, J, K, L, Tc=T):
         left = []
         for r in pending:
             try:
+                env['Q'] = r['qty']
                 r['W_val'] = r1(_ev(r['W'], env)); r['DH_val'] = r1(_ev(r['DH'], env))
             except KeyError:
                 left.append(r); continue
@@ -219,11 +220,9 @@ def build_cabinet_rows(info, roles):
     if corner:
         for b in roles['post']:
             rows.append(row('post', 1, "Post", r1(b['L']['sv']), "L-2*T", INT_BOARD, [INT, INT, INT, BUB], 'v'))
-        dw0 = r1(doors[0]['L']['su']) if doors else 0
-        fgap = 2 if dw0 <= 450 else 0      # follows the template: 1000 corner = J-door-2-T, 1100 corner = J-door-T
         for b in roles['frontpanel']:
-            rows.append(row('front', 1, "Front Panel", f"J-[door.W]-T-{fgap}" if doors else r1(b['L']['su']), "L-2*T", INT_BOARD, [NONE] * 4, 'v',
-                            ("Follows template: J - Door - T" + (f" - {fgap}" if fgap else "")) +
+            rows.append(row('front', 1, "Front Panel", "J-[door.W]-2-T" if doors else r1(b['L']['su']), "L-2*T", INT_BOARD, [NONE] * 4, 'v',
+                            "J - (Door + 2) - T" +
                             (f" | {len(roles['frontpanel'])} front panel boards found - CHECK" if len(roles['frontpanel']) > 1 else ""),
                             flag=len(roles['frontpanel']) > 1))
         for b in roles['filler']:
@@ -250,7 +249,7 @@ def build_cabinet_rows(info, roles):
     if fp:
         w = r1(fp[0]['L']['su'])
         wexpr = "[fixed.W]" if abs(w - (info['inner_w'])) < 0.6 else ("[door.W]+2-2*T" if (corner and doors) else w)
-        rows.append(row('fpel', len(fp), "Fixed Shelf Pelmet", wexpr, 60, INT_BOARD, [INT] * 4, 'v'))
+        rows.append(row('fpel', len(fp), "Fixed Shelf Pelmet", wexpr, 60, INT_BOARD, [INT] * 4, 'v', "Corner: door opening - 2T" if wexpr != "[fixed.W]" else ""))
     if adj:
         rows.append(row('adj', len(adj), "Adjustable Shelf", "J-2*T-1", "K-T-10-T-3", INT_BOARD, [INT, INT, INT, NONE], 'h'))
         if ap: rows.append(row('apel', len(ap), "Adjustable Shelf Pelmet", "[adj.W]", 60, INT_BOARD, [INT] * 4, 'v'))
@@ -298,10 +297,9 @@ def build_cabinet_rows(info, roles):
     # doors
     if nd:
         if corner:
-            for b in doors: rows.append(row('door', 1, "Door", r1(b['L']['su']), "L-5", EXT_BOARD, [EXT] * 4, 'v', grain="VG", premill=True))
+            for b in doors: rows.append(row('door', 1, "Door", r1(b['L']['su']), "L-5", EXT_BOARD, [EXT] * 4, 'v', "Corner door: width taken from the SKP (opening - 2)", grain="VG", premill=True))
         else:
-            wexpr = "J-2" if nd == 1 else "J/2-2"
-            rows.append(row('door', nd, "Door", wexpr, "L-5", EXT_BOARD, [EXT] * 4, 'v', grain="VG", premill=True))
+            rows.append(row('door', nd, "Door", "J/Q-2", "L-5", EXT_BOARD, [EXT] * 4, 'v', grain="VG", premill=True))
     meta = dict(nd=nd, corner=corner, wall=wall, base=base, drawers=has_dwr, tb=tb, solid=solid, groove_w=gw, T=Tc, board=nb)
     merged = {}
     for r_ in rows:

@@ -4,12 +4,13 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from closet import T
 
-def _formula(expr, hdr, rowref, Tc=T):
+def _formula(expr, hdr, rowref, Tc=T, rr=0):
     """python-style expression -> Excel formula on header cells J/K/L (hdr = header values row)"""
     if isinstance(expr, (int, float)): return expr
     e = re.sub(r'\[(\w+)\.(W|DH)\]', lambda m: ('D' if m.group(2) == 'W' else 'E') + str(rowref[m.group(1)]), expr)
     e = re.sub(r'\b([JKL])\b', lambda m: f"{m.group(1)}{hdr}", e)
-    e = e.replace('T', repr(Tc))
+    e = re.sub(r'\bT\b', f'M{hdr}', e)
+    e = re.sub(r'\bQ\b', f'N{rr}', e)
     return "=" + e
 
 def to_xlsx(blocks, notes, ignored, material_note="") -> bytes:
@@ -19,12 +20,22 @@ def to_xlsx(blocks, notes, ignored, material_note="") -> bytes:
     thin = Side(style="thin", color="000000"); box = Border(left=thin, right=thin, top=thin, bottom=thin)
     ctr = Alignment(horizontal="center", vertical="center", wrap_text=True)
     left = Alignment(horizontal="left", vertical="center", wrap_text=True)
-    for col, w in dict(A=1.6, B=4.5, C=14, D=8.5, E=8.5, F=21.3, G=8.5, H=8.5, I=13, J=13, K=13, L=13, M=16, N=7).items():
+    for col, w in dict(A=1.6, B=4.5, C=14, D=8.5, E=8.5, F=21.3, G=8.5, H=8.5, I=13, J=13, K=13, L=13, M=16, N=7, O=7, P=8, Q=3, R=26, S=6).items():
         ws.column_dimensions[col].width = w
     ws.merge_cells("B1:M1"); ws["B1"] = "CUTTING LIST (IMOS)"; ws["B1"].font = F(size=16); ws["B1"].alignment = Alignment(horizontal="center")
     for a, t in (("B2", "JOB ORDER NO:"), ("K2", "DATE: "), ("B3", "CLIENT:"), ("B4", "ADDRESS:"), ("K4", "PREPARED BY: "),
                  ("B5", "DELIVERY DATE.:"), ("K5", "APPROVED BY:")):
         ws[a] = t; ws[a].font = F(size=10)
+    # edge type -> thickness table used by every cut size formula (bubble 0.6-0.8mm is rounded to 0.5mm)
+    from closet import EXT, INT, BUB, NONE, THK
+    ws["R1"] = "EDGE TYPE (used by the formulas)"; ws["S1"] = "mm"
+    for i, k in enumerate((EXT, INT, BUB, NONE), start=2):
+        ws.cell(i, 18, k).alignment = Alignment(wrap_text=True, vertical="center"); ws.cell(i, 19, THK[k])
+        ws.row_dimensions[i].height = 28 if '\n' in k else 15
+    for a in ("R1", "S1"): ws[a].font = F(size=9, bold=True)
+    for i in range(2, 6): ws.cell(i, 18).font = F(size=9); ws.cell(i, 19).font = F(size=9, color="0000FF")
+    from openpyxl.worksheet.datavalidation import DataValidation
+    dv = DataValidation(type="list", formula1="=$R$2:$R$5", allow_blank=True); ws.add_data_validation(dv)
     r = 7
     for blk in blocks:
         for rr, fill in ((r, g1), (r + 1, g1)):
@@ -33,11 +44,13 @@ def to_xlsx(blocks, notes, ignored, material_note="") -> bytes:
         ws.cell(r, 2, blk['name']).font = F(size=11, bold=True)
         ws.merge_cells(start_row=r + 1, start_column=2, end_row=r + 1, end_column=8)
         ws.cell(r + 1, 2, f"ELEVATION {blk['elev']}").font = F(size=10, bold=True)
-        for col, lab in zip((9, 10, 11, 12), ("QTY", "W", "D", "H")):
+        for col, lab in zip((9, 10, 11, 12, 13), ("QTY", "W", "D", "H", "BOARD T")):
             x = ws.cell(r, col, lab); x.font = F(size=10, bold=True); x.alignment = ctr
         for col, v in zip((9, 10, 11, 12), (blk['qty'], blk['W'], blk['D'], blk['H'])):
             x = ws.cell(r + 1, col, v); x.font = F(size=10, bold=True); x.alignment = ctr
             if col > 9: x.number_format = "0.0"
+        tcell = ws.cell(r + 1, 13, blk.get('T', T)); tcell.font = F(size=10, bold=True, color="0000FF"); tcell.alignment = ctr
+        tcell.number_format = "0.0"
         hdr = r + 1; h1, h2 = r + 2, r + 3
         for rr in (h1, h2):
             for col in range(2, 14):
@@ -49,6 +62,9 @@ def to_xlsx(blocks, notes, ignored, material_note="") -> bytes:
         ws.merge_cells(start_row=h1, start_column=9, end_row=h1, end_column=12); ws.cell(h1, 9, "EDGE")
         ws.merge_cells(start_row=h1, start_column=14, end_row=h2, end_column=14); ws.cell(h1, 14, "QTY / CAB")
         ws.cell(h1, 14).fill = g2; ws.cell(h1, 14).font = F(size=7, bold=True); ws.cell(h1, 14).alignment = ctr
+        for col, lab in ((15, "DIR v/h"), (16, "PRE-MILL mm/edge")):
+            ws.merge_cells(start_row=h1, start_column=col, end_row=h2, end_column=col); c = ws.cell(h1, col, lab)
+            c.fill = g2; c.font = F(size=7, bold=True); c.alignment = ctr
         for col, lab in ((4, "W"), (5, "D/H"), (7, "W"), (8, "D/H"), (9, "REAR"), (10, "TOP/LEFT"), (11, "BOT/RIGHT"), (12, "FRONT")):
             ws.cell(h2, col, lab)
         rr = h2 + 1
@@ -63,14 +79,12 @@ def to_xlsx(blocks, notes, ignored, material_note="") -> bytes:
             ws.cell(rr, 2, f"=N{rr}*I{hdr}").font = F(size=10, bold=True)
             ws.cell(rr, 3, x['desc'])
             tc = blk.get('T', T)
-            ws.cell(rr, 4, _formula(x['W'], hdr, rowref, tc)); ws.cell(rr, 5, _formula(x['DH'], hdr, rowref, tc))
+            ws.cell(rr, 4, _formula(x['W'], hdr, rowref, tc, rr)); ws.cell(rr, 5, _formula(x['DH'], hdr, rowref, tc, rr))
             ws.cell(rr, 6, x['mat'])
-            if x['dw'] or x['pm']:
-                fw = f"=D{rr}-{x['dw']:g}" + (f"+{x['pm']:g}" if x['pm'] else "")
-            else: fw = f"=D{rr}"
-            if x['dd'] or x['pm']:
-                fh = f"=E{rr}-{x['dd']:g}" + (f"+{x['pm']:g}" if x['pm'] else "")
-            else: fh = f"=E{rr}"
+            et = lambda c: f"IFERROR(VLOOKUP({c}{rr},$R$2:$S$5,2,FALSE),0)"
+            # edge columns: REAR = I, TOP/LEFT = J, BOT/RIGHT = K, FRONT = L
+            fw = f'=D{rr}-IF($O{rr}="v",{et("I")}+{et("L")},{et("J")}+{et("K")})+2*$P{rr}'
+            fh = f'=E{rr}-IF($O{rr}="v",{et("J")}+{et("K")},{et("I")}+{et("L")})+2*$P{rr}'
             ws.cell(rr, 7, fw); ws.cell(rr, 8, fh)
             for col in (4, 5, 7, 8): ws.cell(rr, col).font = F(size=12, bold=True); ws.cell(rr, col).number_format = "0.0"
             for col, e in zip((9, 10, 11, 12), x['edges']): ws.cell(rr, col, e)
@@ -80,6 +94,12 @@ def to_xlsx(blocks, notes, ignored, material_note="") -> bytes:
             ws.cell(rr, 13, rem).font = F(size=9 if len(rem) > 6 else 10)
             ws.cell(rr, 13).alignment = ctr
             c14 = ws.cell(rr, 14, x['qty']); c14.font = F(size=10, color="0000FF"); c14.alignment = ctr; c14.border = box
+            for col, v in ((15, x['kind']), (16, 0.5 if x['premill'] else 0)):
+                c = ws.cell(rr, col, v); c.font = F(size=9, color="0000FF"); c.alignment = ctr; c.border = box
+            for col in (9, 10, 11, 12): dv.add(ws.cell(rr, col))
+            # measured inputs (numbers typed from the SKP) are blue, formulas are black
+            for col in (4, 5):
+                if not isinstance(ws.cell(rr, col).value, str): ws.cell(rr, col).font = F(size=12, bold=True, color="0000FF")
             if x['red']:
                 for col in (3, 4, 5, 7, 8): ws.cell(rr, col).font = F(size=12, bold=True, color="FF0000")
             rr += 1
